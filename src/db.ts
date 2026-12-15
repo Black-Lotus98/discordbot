@@ -11,6 +11,7 @@ export type Group = {
   invite_url: string;
   start_date: string;
   last_day_posted: number;
+  paused: number;
 };
 
 export type Meeting = {
@@ -20,6 +21,13 @@ export type Meeting = {
   location: string;
   starts_at: number;
   handled_offset: number;
+};
+
+export type Reminder = {
+  id: number;
+  group_id: number;
+  message: string;
+  send_at: number;
 };
 
 export type DeliveryStatus = 'sending' | 'sent' | 'failed';
@@ -36,7 +44,8 @@ export const openStore = (path: string) => {
       voice_channel_id TEXT,
       invite_url TEXT NOT NULL,
       start_date TEXT NOT NULL,
-      last_day_posted INTEGER NOT NULL DEFAULT 0
+      last_day_posted INTEGER NOT NULL DEFAULT 0,
+      paused INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS meetings (
       id INTEGER PRIMARY KEY,
@@ -46,6 +55,12 @@ export const openStore = (path: string) => {
       starts_at INTEGER NOT NULL,
       handled_offset INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS reminders (
+      id INTEGER PRIMARY KEY,
+      group_id INTEGER NOT NULL,
+      message TEXT NOT NULL,
+      send_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS deliveries (
       group_id INTEGER NOT NULL,
       user_id TEXT NOT NULL,
@@ -54,15 +69,20 @@ export const openStore = (path: string) => {
     );
   `);
   const groupColumns = db.prepare('PRAGMA table_info(groups)').all();
-  if (!groupColumns.some(({ name }) => name === 'voice_channel_id')) {
-    db.exec('ALTER TABLE groups ADD COLUMN voice_channel_id TEXT');
+  for (const [column, type] of [
+    ['voice_channel_id', 'TEXT'],
+    ['paused', 'INTEGER NOT NULL DEFAULT 0'],
+  ]) {
+    if (!groupColumns.some(({ name }) => name === column)) {
+      db.exec(`ALTER TABLE groups ADD COLUMN ${column} ${type}`);
+    }
   }
 
   return {
     groups: () => db.prepare('SELECT * FROM groups ORDER BY start_date, name').all() as Group[],
     groupByName: (name: string) =>
       db.prepare('SELECT * FROM groups WHERE name = ?').get(name) as Group | undefined,
-    addGroup: (group: Omit<Group, 'id' | 'last_day_posted'>) => {
+    addGroup: (group: Omit<Group, 'id' | 'last_day_posted' | 'paused'>) => {
       db.prepare(
         'INSERT INTO groups (name, role_id, channel_id, voice_channel_id, invite_url, start_date) VALUES (?, ?, ?, ?, ?, ?)',
       ).run(
@@ -78,6 +98,7 @@ export const openStore = (path: string) => {
       db.exec('BEGIN');
       try {
         db.prepare('DELETE FROM meetings WHERE group_id = ?').run(id);
+        db.prepare('DELETE FROM reminders WHERE group_id = ?').run(id);
         db.prepare('DELETE FROM deliveries WHERE group_id = ?').run(id);
         db.prepare('DELETE FROM groups WHERE id = ?').run(id);
         db.exec('COMMIT');
@@ -91,6 +112,20 @@ export const openStore = (path: string) => {
     },
     setLastDayPosted: (id: number, day: number) => {
       db.prepare('UPDATE groups SET last_day_posted = ? WHERE id = ?').run(day, id);
+    },
+    setPaused: (id: number, paused: boolean) => {
+      db.prepare('UPDATE groups SET paused = ? WHERE id = ?').run(Number(paused), id);
+    },
+    reminders: () => db.prepare('SELECT * FROM reminders ORDER BY send_at').all() as Reminder[],
+    addReminder: (reminder: Omit<Reminder, 'id'>) => {
+      db.prepare('INSERT INTO reminders (group_id, message, send_at) VALUES (?, ?, ?)').run(
+        reminder.group_id,
+        reminder.message,
+        reminder.send_at,
+      );
+    },
+    deleteReminder: (id: number) => {
+      db.prepare('DELETE FROM reminders WHERE id = ?').run(id);
     },
     upcomingMeetings: (now: number) =>
       db

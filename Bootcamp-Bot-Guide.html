@@ -45,6 +45,13 @@ pre{font:9.5pt/1.5 Menlo,monospace;background:#eef0f8;padding:8pt 10pt;margin:4p
 <li>In <b>where</b>, paste the meeting link or name the voice channel.</li></ol>
 <p>The bot announces it immediately and sends the reminders itself. Discord shows each creator the time in their own time zone. To call it off, use <code>/meeting cancel</code>; the group is told automatically.</p></div>
 
+<div class="keep"><h2>Send your own reminders</h2>
+<p>Daily and meeting reminders are automatic. Use these for anything extra; they are posted in the group channel and notify the group.</p>
+<ul><li><b>Now:</b> type <code>/reminder send</code>, choose the group and write the message.</li>
+<li><b>Later:</b> use <code>/reminder schedule</code> and add the time in Amman time: <code>2027-01-15 18:30</code>.</li>
+<li><b>Check or cancel:</b> use <code>/reminder list</code> and <code>/reminder cancel</code>.</li>
+<li><b>Take a break:</b> <code>/reminder pause</code> stops a group's daily reminder until you use <code>/reminder resume</code>. The day count continues, so a group paused on day 5 and resumed three days later continues at day 8. Meeting and scheduled reminders are still sent.</li></ul></div>
+
 <div class="keep"><h2>All commands</h2>
 <table><tr><th>Command</th><th>What it does</th></tr>
 <tr><td><code>/group create</code></td><td>Creates a group with text and voice channels, and its invite link</td></tr>
@@ -53,6 +60,12 @@ pre{font:9.5pt/1.5 Menlo,monospace;background:#eef0f8;padding:8pt 10pt;margin:4p
 <tr><td><code>/group delete</code></td><td>Permanently deletes a group with its channels, messages and role. Type the group's name again to confirm. Creators stay in the server.</td></tr>
 <tr><td><code>/meeting create</code></td><td>Announces a meeting and schedules its reminders</td></tr>
 <tr><td><code>/meeting cancel</code></td><td>Cancels a meeting and tells the group</td></tr>
+<tr><td><code>/reminder send</code></td><td>Posts a reminder to a group now</td></tr>
+<tr><td><code>/reminder schedule</code></td><td>Posts a reminder once, at a set time</td></tr>
+<tr><td><code>/reminder list</code></td><td>Shows scheduled reminders and paused groups</td></tr>
+<tr><td><code>/reminder cancel</code></td><td>Cancels a scheduled reminder</td></tr>
+<tr><td><code>/reminder pause</code></td><td>Stops a group's daily reminder</td></tr>
+<tr><td><code>/reminder resume</code></td><td>Restarts a group's daily reminder</td></tr>
 <tr><td><code>/documents resend</code></td><td>Sends a creator the welcome message and documents again</td></tr></table></div>
 
 <div class="keep"><h2>Who can do what</h2>
@@ -64,7 +77,7 @@ pre{font:9.5pt/1.5 Menlo,monospace;background:#eef0f8;padding:8pt 10pt;margin:4p
 <ol><li>Open <b>Server Settings &gt; Integrations</b> and choose the bot.</li>
 <li>Choose a command, for example <code>/meeting</code>.</li>
 <li>Add the <b>Staff</b> role, allow it, and save.</li></ol>
-<p>Allowing <code>/group</code> includes <code>/group delete</code>. For most trainers, <code>/meeting</code> and <code>/documents</code> are enough.</p></div>
+<p>Allowing <code>/group</code> includes <code>/group delete</code>. For most trainers, <code>/meeting</code>, <code>/reminder</code> and <code>/documents</code> are enough.</p></div>
 
 <div class="keep"><h2>Change the messages or documents</h2>
 <p>These are in the bot's <code>content</code> folder. Changes apply to the next message, with no restart.</p>
@@ -87,7 +100,7 @@ npm start</pre>
 <table><tr><th style="width:38%">Problem</th><th>What to do</th></tr>
 <tr><td>A creator didn't get the DM</td><td>Check the staff alerts channel for the reason. If their DMs are closed, ask them to allow direct messages in the server's privacy settings, then use <code>/documents resend</code>.</td></tr>
 <tr><td>The bot looks offline or commands don't respond</td><td>Check that the PC is awake and connected, then start the bot again.</td></tr>
-<tr><td>The PC was off for a while</td><td>Start the bot. It sends any missed documents and continues from the current day. Missed daily reminders aren't posted later.</td></tr>
+<tr><td>The PC was off for a while</td><td>Start the bot. It sends any missed documents and continues from the current day. Missed daily reminders aren't posted later. Scheduled reminders are sent if they're less than 24 hours late; otherwise staff get an alert.</td></tr>
 <tr><td>"documents/ has no files"</td><td>Add the 21-day plan to <code>content/documents</code>, then use <code>/documents resend</code> for anyone who missed it.</td></tr>
 <tr><td>You can't see the commands</td><td>Ask the server owner to allow them for your role. See "Who can do what".</td></tr></table></div>
 </body></html>

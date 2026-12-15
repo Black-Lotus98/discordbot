@@ -17,7 +17,7 @@ import { openStore } from '../src/db.ts';
 import { UserError } from '../src/errors.ts';
 import { createOnboarding } from '../src/onboarding.ts';
 import { createScheduler } from '../src/scheduler.ts';
-import { dueDay, dueReminder, parseMeetingTime, parseStartDate } from '../src/time.ts';
+import { dueDay, dueReminder, parseFutureTime, parseStartDate } from '../src/time.ts';
 
 const HOUR = 3_600_000;
 const at = (text: string) => Date.parse(text);
@@ -75,9 +75,9 @@ test('a day is due from the post time until the bootcamp ends', () => {
 
 test('dates and meeting times are read in the configured timezone', () => {
   const now = at('2027-01-01T00:00Z');
-  assert.equal(parseMeetingTime('2027-07-01 18:30', now, 'Europe/London'), at('2027-07-01T17:30Z'));
-  assert.equal(parseMeetingTime('2027-01-15 18:30', now, 'America/New_York'), at('2027-01-15T23:30Z'));
-  assert.throws(() => parseMeetingTime('2027-03-28 01:30', now, 'Europe/London'), /clock change/);
+  assert.equal(parseFutureTime('2027-07-01 18:30', now, 'Europe/London'), at('2027-07-01T17:30Z'));
+  assert.equal(parseFutureTime('2027-01-15 18:30', now, 'America/New_York'), at('2027-01-15T23:30Z'));
+  assert.throws(() => parseFutureTime('2027-03-28 01:30', now, 'Europe/London'), /clock change/);
   assert.throws(() => parseStartDate('2027-02-30', now, 'Europe/London'), /real date/);
   assert.throws(() => parseStartDate('2026-12-31', now, 'Europe/London'), /past/);
 });
@@ -147,7 +147,7 @@ test('only Arabic lines get right-to-left markers, after any Markdown prefix', (
 test('command definitions are valid', () => {
   assert.deepEqual(
     commandDefinitions.map((command) => command.toJSON().name),
-    ['group', 'meeting', 'documents'],
+    ['group', 'meeting', 'reminder', 'documents'],
   );
 });
 
@@ -297,4 +297,80 @@ test('a database from before voice channels were recorded still opens', () => {
   const [group] = openStore(path).groups();
   assert.equal(group.voice_channel_id, null);
   assert.equal(group.last_day_posted, 4);
+  assert.equal(group.paused, 0);
+});
+
+const runReminder = async (
+  context: ReturnType<typeof setup>,
+  subcommand: string,
+  values: Record<string, string | number>,
+) => {
+  let reply = '';
+  await createCommands({
+    ...context,
+    config,
+    post: async (_, message) => void context.posts.push(message),
+  }).run({
+    commandName: 'reminder',
+    guild: {},
+    inCachedGuild: () => true,
+    deferReply: async () => {},
+    editReply: async (text: string) => void (reply = text),
+    options: {
+      getSubcommand: () => subcommand,
+      getString: (option: string) => values[option],
+      getInteger: (option: string) => values[option],
+    },
+  } as unknown as ChatInputCommandInteraction);
+  return reply;
+};
+
+test('a reminder can be sent now with right-to-left markers', async () => {
+  const context = setup();
+  await runReminder(context, 'send', { group: 'Alpha', message: 'تذكير' });
+  assert.equal(context.posts[0].content, '<@&role-a>');
+  assert.match(JSON.stringify(context.posts[0].embeds), /\u200F\u2067تذكير\u2069/);
+});
+
+test('a reminder can be scheduled, listed and cancelled', async () => {
+  const context = setup();
+  const values = { group: 'Alpha', message: 'Bring notes', time: '2099-01-10 18:00' };
+  assert.match(await runReminder(context, 'schedule', values), /^Scheduled/);
+  assert.equal(context.store.reminders()[0].send_at, at('2099-01-10T15:00Z'));
+  assert.match(await runReminder(context, 'list', {}), /2099-01-10 18:00 \*\*Alpha\*\*: Bring notes/);
+  assert.match(await runReminder(context, 'cancel', { reminder: 1 }), /^Cancelled/);
+  assert.equal(context.store.reminders().length, 0);
+  assert.match(await runReminder(context, 'cancel', { reminder: 1 }), /Not done/);
+  assert.match(
+    await runReminder(context, 'schedule', { ...values, time: '2020-01-10 18:00' }),
+    /future/,
+  );
+});
+
+test('a scheduled reminder is sent once, or reported when over a day late', async () => {
+  const { store, scheduler, posts, alerts } = setup();
+  const sendAt = at('2027-01-05T10:00Z');
+  store.addReminder({ group_id: 1, message: 'Bring notes', send_at: sendAt });
+  await scheduler.tick(sendAt - 1);
+  assert.equal(posts.length, 0);
+  await scheduler.tick(sendAt + 23 * HOUR);
+  await scheduler.tick(sendAt + 23 * HOUR + 1);
+  assert.equal(posts.length, 1);
+  store.addReminder({ group_id: 1, message: 'Too late', send_at: sendAt });
+  await scheduler.tick(sendAt + 24 * HOUR);
+  assert.equal(posts.length, 1);
+  assert.match(alerts[0], /Too late/);
+  assert.equal(store.reminders().length, 0);
+});
+
+test('pausing stops daily reminders and resuming continues from the current day', async () => {
+  const context = setup();
+  await runReminder(context, 'pause', { group: 'Alpha' });
+  await context.scheduler.tick(at('2027-01-12T11:00Z'));
+  assert.equal(context.posts.length, 0);
+  assert.match(await runReminder(context, 'list', {}), /paused/);
+  await runReminder(context, 'resume', { group: 'Alpha' });
+  await context.scheduler.tick(at('2027-01-14T11:00Z'));
+  assert.equal(context.posts.length, 1);
+  assert.match(JSON.stringify(context.posts[0].embeds), /Day 5 of 21/);
 });

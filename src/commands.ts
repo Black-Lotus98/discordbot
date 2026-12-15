@@ -16,12 +16,12 @@ import type { Content } from './content.ts';
 import type { Store } from './db.ts';
 import { UserError } from './errors.ts';
 import type { Onboarding } from './onboarding.ts';
-import { meetingMessage } from './scheduler.ts';
+import { meetingMessage, reminderMessage } from './scheduler.ts';
 import {
   BOOTCAMP_DAYS,
   dueReminder,
   localStamp,
-  parseMeetingTime,
+  parseFutureTime,
   parseStartDate,
 } from './time.ts';
 
@@ -45,6 +45,15 @@ const ignoreMissing = (error: unknown) => {
 
 const groupOption = (option: SlashCommandStringOption) =>
   option.setName('group').setDescription('Bootcamp group').setRequired(true).setAutocomplete(true);
+
+const messageOption = (option: SlashCommandStringOption) =>
+  option.setName('message').setDescription('Reminder text').setRequired(true).setMaxLength(1500);
+
+const timeOption = (option: SlashCommandStringOption) =>
+  option.setName('time').setDescription('As YYYY-MM-DD HH:MM').setRequired(true);
+
+const shorten = (text: string, length: number) =>
+  text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
 const dateOption = (option: SlashCommandStringOption) =>
   option.setName('date').setDescription('Day 1, as YYYY-MM-DD').setRequired(true);
@@ -97,9 +106,7 @@ export const commandDefinitions = [
         .addStringOption((option) =>
           option.setName('title').setDescription('Topic').setRequired(true).setMaxLength(200),
         )
-        .addStringOption((option) =>
-          option.setName('time').setDescription('As YYYY-MM-DD HH:MM').setRequired(true),
-        )
+        .addStringOption(timeOption)
         .addStringOption((option) =>
           option
             .setName('where')
@@ -119,6 +126,52 @@ export const commandDefinitions = [
             .setRequired(true)
             .setAutocomplete(true),
         ),
+    ),
+  new SlashCommandBuilder()
+    .setName('reminder')
+    .setDescription('Manage group reminders')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand((command) =>
+      command
+        .setName('send')
+        .setDescription('Post a reminder to a group now')
+        .addStringOption(groupOption)
+        .addStringOption(messageOption),
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('schedule')
+        .setDescription('Post a reminder to a group once, at a set time')
+        .addStringOption(groupOption)
+        .addStringOption(timeOption)
+        .addStringOption(messageOption),
+    )
+    .addSubcommand((command) =>
+      command.setName('list').setDescription('Show scheduled reminders and paused groups'),
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('cancel')
+        .setDescription('Cancel a scheduled reminder')
+        .addIntegerOption((option) =>
+          option
+            .setName('reminder')
+            .setDescription('Scheduled reminder')
+            .setRequired(true)
+            .setAutocomplete(true),
+        ),
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('pause')
+        .setDescription("Stop a group's daily reminder")
+        .addStringOption(groupOption),
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('resume')
+        .setDescription("Restart a group's daily reminder")
+        .addStringOption(groupOption),
     ),
   new SlashCommandBuilder()
     .setName('documents')
@@ -215,7 +268,7 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
         .groups()
         .map((group) => {
           const { sent, failed } = store.deliveryCounts(group.id);
-          return `**${group.name}** <#${group.channel_id}>: starts ${group.start_date}, day ${group.last_day_posted}/${BOOTCAMP_DAYS} posted, documents sent to ${sent}, failed for ${failed}\n${group.invite_url}`;
+          return `**${group.name}** <#${group.channel_id}>: starts ${group.start_date}, day ${group.last_day_posted}/${BOOTCAMP_DAYS} posted, documents sent to ${sent}, failed for ${failed}${group.paused ? ', daily reminder paused' : ''}\n${group.invite_url}`;
         })
         .join('\n\n') || 'No groups yet. Create one with `/group create`.',
     'group start-date': async ({ options }) => {
@@ -245,7 +298,7 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
     'meeting create': async ({ options }) => {
       const group = findGroup(options.getString('group', true));
       const now = Date.now();
-      const startsAt = parseMeetingTime(options.getString('time', true), now, config.timezone);
+      const startsAt = parseFutureTime(options.getString('time', true), now, config.timezone);
       const meeting = {
         group_id: group.id,
         title: options.getString('title', true),
@@ -266,6 +319,49 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
       store.deleteMeeting(id);
       await post(group.channel_id, meetingMessage(group, meeting, 'Cancelled'));
       return `Cancelled **${meeting.title}** and told the group.`;
+    },
+    'reminder send': async ({ options }) => {
+      const group = findGroup(options.getString('group', true));
+      await post(group.channel_id, reminderMessage(group, options.getString('message', true)));
+      return `Sent to <#${group.channel_id}>.`;
+    },
+    'reminder schedule': async ({ options }) => {
+      const group = findGroup(options.getString('group', true));
+      const sendAt = parseFutureTime(options.getString('time', true), Date.now(), config.timezone);
+      store.addReminder({
+        group_id: group.id,
+        message: options.getString('message', true),
+        send_at: sendAt,
+      });
+      return `Scheduled for **${group.name}** at ${localStamp(sendAt, config.timezone)} (${config.timezone}).`;
+    },
+    'reminder list': async () => {
+      const groups = store.groups();
+      const scheduled = store.reminders().map((reminder) => {
+        const group = groups.find(({ id }) => id === reminder.group_id);
+        return `${localStamp(reminder.send_at, config.timezone)} **${group?.name}**: ${shorten(reminder.message, 100)}`;
+      });
+      const paused = groups
+        .filter((group) => group.paused)
+        .map((group) => `**${group.name}**: daily reminder paused`);
+      return [...scheduled, ...paused].join('\n') || 'No scheduled reminders or paused groups.';
+    },
+    'reminder cancel': async ({ options }) => {
+      const id = options.getInteger('reminder', true);
+      const reminder = store.reminders().find((item) => item.id === id);
+      if (!reminder) throw new UserError('That reminder is no longer scheduled.');
+      store.deleteReminder(id);
+      return `Cancelled: ${shorten(reminder.message, 100)}`;
+    },
+    'reminder pause': async ({ options }) => {
+      const group = findGroup(options.getString('group', true));
+      store.setPaused(group.id, true);
+      return `Paused the daily reminder for **${group.name}**. The day count continues, and meeting and scheduled reminders are still sent.`;
+    },
+    'reminder resume': async ({ options }) => {
+      const group = findGroup(options.getString('group', true));
+      store.setPaused(group.id, false);
+      return `Resumed the daily reminder for **${group.name}**, from the current day.`;
     },
     'documents resend': async ({ options }, guild) => {
       const member = await guild.members.fetch(options.getUser('creator', true).id);
@@ -298,17 +394,21 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
     autocomplete: async (interaction: AutocompleteInteraction) => {
       const focused = interaction.options.getFocused(true);
       const groups = store.groups();
-      const choices =
-        focused.name === 'group'
-          ? groups.map(({ name }) => ({ name, value: name }))
-          : store.upcomingMeetings(Date.now()).map((meeting) => {
-              const group = groups.find(({ id }) => id === meeting.group_id);
-              const when = localStamp(meeting.starts_at, config.timezone);
-              return {
-                name: `${when} ${group?.name}: ${meeting.title}`.slice(0, 100),
-                value: meeting.id,
-              };
-            });
+      const choice = (item: { id: number; group_id: number }, time: number, text: string) => {
+        const group = groups.find(({ id }) => id === item.group_id);
+        const name = `${localStamp(time, config.timezone)} ${group?.name}: ${text}`;
+        return { name: shorten(name, 100), value: item.id };
+      };
+      const choicesFor: Record<string, () => { name: string; value: string | number }[]> = {
+        group: () => groups.map(({ name }) => ({ name, value: name })),
+        meeting: () =>
+          store
+            .upcomingMeetings(Date.now())
+            .map((meeting) => choice(meeting, meeting.starts_at, meeting.title)),
+        reminder: () =>
+          store.reminders().map((reminder) => choice(reminder, reminder.send_at, reminder.message)),
+      };
+      const choices = choicesFor[focused.name]();
       const query = String(focused.value).toLowerCase();
       await interaction.respond(
         choices.filter(({ name }) => name.toLowerCase().includes(query)).slice(0, 25),

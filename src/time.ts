@@ -28,7 +28,7 @@ export const parseStartDate = (value: string, now: number, timezone: string): st
   return date;
 };
 
-export const parseMeetingTime = (value: string, now: number, timezone: string): number => {
+export const parseFutureTime = (value: string, now: number, timezone: string): number => {
   const match = /^(\S+) (([01]\d|2[0-3]):[0-5]\d)$/.exec(value.trim());
   if (!match) throw new UserError('Use the form YYYY-MM-DD HH:MM, for example 2027-01-15 18:30.');
   const stamp = `${parseDate(match[1])} ${match[2]}`;
@@ -40,7 +40,7 @@ export const parseMeetingTime = (value: string, now: number, timezone: string): 
   if (localStamp(epoch, timezone) !== stamp) {
     throw new UserError('That time is skipped by a clock change. Pick another time.');
   }
-  if (epoch <= now) throw new UserError('The meeting time must be in the future.');
+  if (epoch <= now) throw new UserError('The time must be in the future.');
   return epoch;
 };
 

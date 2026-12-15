@@ -61,6 +61,12 @@ They are visible to members with **Manage Server**.
 | `/group delete` | Permanently delete a group with its channels, messages and role |
 | `/meeting create` | Announce a meeting, with reminders 24 hours and 15 minutes before |
 | `/meeting cancel` | Cancel a meeting and tell the group |
+| `/reminder send` | Post a reminder to a group now |
+| `/reminder schedule` | Post a reminder once, at a set time |
+| `/reminder list` | Show scheduled reminders and paused groups |
+| `/reminder cancel` | Cancel a scheduled reminder |
+| `/reminder pause` | Stop a group's daily reminder |
+| `/reminder resume` | Restart a group's daily reminder |
 | `/documents resend` | Send the documents again |
 
 To add someone already in the server, give them the group's role. The bot sends the documents automatically.
