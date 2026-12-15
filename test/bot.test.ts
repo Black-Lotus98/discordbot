@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { GuildMember, MessageCreateOptions } from 'discord.js';
+import { commandDefinitions } from '../src/commands.ts';
+import { openContent } from '../src/content.ts';
+import { openStore } from '../src/db.ts';
+import { createOnboarding } from '../src/onboarding.ts';
+import { createScheduler } from '../src/scheduler.ts';
+import { dueDay, dueReminder, parseMeetingTime, parseStartDate } from '../src/time.ts';
+
+const HOUR = 3_600_000;
+const at = (text: string) => Date.parse(text);
+
+const setup = () => {
+  const root = mkdtempSync(join(tmpdir(), 'bootcamp-'));
+  mkdirSync(join(root, 'documents'));
+  writeFileSync(join(root, 'welcome.md'), 'Hi {name}, {group} starts {startDate}');
+  writeFileSync(join(root, 'documents', 'guide.pdf'), 'pdf');
+  writeFileSync(join(root, 'daily-reminder.md'), 'Do day {day}');
+  const store = openStore(':memory:');
+  store.addGroup({
+    name: 'Alpha',
+    role_id: 'role-a',
+    channel_id: 'channel-a',
+    invite_url: 'https://discord.gg/a',
+    start_date: '2027-01-10',
+  });
+  const posts: MessageCreateOptions[] = [];
+  const alerts: string[] = [];
+  const content = openContent(root);
+  const alert = async (message: string) => void alerts.push(message);
+  const scheduler = createScheduler({
+    store,
+    content,
+    alert,
+    timezone: 'Europe/London',
+    dailyPostTime: '10:00',
+    post: async (_, message) => void posts.push(message),
+  });
+  return { root, store, content, posts, alerts, scheduler, onboarding: createOnboarding({ store, content, alert }) };
+};
+
+const fakeMember = (roles: string[], sent: unknown[], fail = false) =>
+  ({
+    id: 'user-1',
+    displayName: 'Sam',
+    user: { bot: false },
+    roles: { cache: new Set(roles) },
+    send: async (message: unknown) => {
+      if (fail) throw new Error('closed');
+      sent.push(message);
+    },
+  }) as unknown as GuildMember;
+
+test('a day is due from the post time until the bootcamp ends', () => {
+  const due = (now: string) => dueDay('2027-01-10', at(now), 'Asia/Amman', '10:00');
+  assert.equal(due('2027-01-09T12:00Z'), undefined);
+  assert.equal(due('2027-01-10T06:59Z'), undefined);
+  assert.equal(due('2027-01-10T07:00Z'), 1);
+  assert.equal(due('2027-01-30T07:00Z'), 21);
+  assert.equal(due('2027-01-31T07:00Z'), undefined);
+});
+
+test('dates and meeting times are read in the configured timezone', () => {
+  const now = at('2027-01-01T00:00Z');
+  assert.equal(parseMeetingTime('2027-07-01 18:30', now, 'Europe/London'), at('2027-07-01T17:30Z'));
+  assert.equal(parseMeetingTime('2027-01-15 18:30', now, 'America/New_York'), at('2027-01-15T23:30Z'));
+  assert.throws(() => parseMeetingTime('2027-03-28 01:30', now, 'Europe/London'), /clock change/);
+  assert.throws(() => parseStartDate('2027-02-30', now, 'Europe/London'), /real date/);
+  assert.throws(() => parseStartDate('2026-12-31', now, 'Europe/London'), /past/);
+});
+
+test('each reminder is due once', () => {
+  const start = at('2027-01-15T18:00Z');
+  const fresh = Number.MAX_SAFE_INTEGER;
+  assert.equal(dueReminder(start, start - 25 * HOUR, fresh), undefined);
+  assert.equal(dueReminder(start, start - 23 * HOUR, fresh), 24 * HOUR);
+  assert.equal(dueReminder(start, start - 23 * HOUR, 24 * HOUR), undefined);
+  assert.equal(dueReminder(start, start - HOUR / 6, 24 * HOUR), HOUR / 4);
+  assert.equal(dueReminder(start, start, 24 * HOUR), undefined);
+});
+
+test('after downtime only the current day is posted, once', async () => {
+  const { scheduler, posts, store } = setup();
+  await scheduler.tick(at('2027-01-12T11:00Z'));
+  await scheduler.tick(at('2027-01-12T11:01Z'));
+  assert.equal(posts.length, 1);
+  assert.match(JSON.stringify(posts[0].embeds), /Day 3 of 21.*Do day 3/);
+  assert.equal(store.groups()[0].last_day_posted, 3);
+});
+
+test('a missing reminder text alerts staff once and posts when fixed', async () => {
+  const { root, scheduler, posts, alerts } = setup();
+  const file = join(root, 'daily-reminder.md');
+  rmSync(file);
+  await scheduler.tick(at('2027-01-10T10:00Z'));
+  await scheduler.tick(at('2027-01-10T10:01Z'));
+  assert.equal(posts.length, 0);
+  assert.equal(alerts.length, 1);
+  writeFileSync(file, 'Do day {day}');
+  await scheduler.tick(at('2027-01-10T10:02Z'));
+  assert.equal(posts.length, 1);
+});
+
+test('documents go once to group members only', async () => {
+  const { onboarding } = setup();
+  const sent: unknown[] = [];
+  await onboarding.onboard(fakeMember(['other'], sent));
+  assert.equal(sent.length, 0);
+  const member = fakeMember(['role-a'], sent);
+  await Promise.all([onboarding.onboard(member), onboarding.onboard(member)]);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0], 'Hi Sam, Alpha starts 2027-01-10');
+});
+
+test('a failed DM alerts staff and can be resent', async () => {
+  const { onboarding, alerts, store } = setup();
+  const sent: unknown[] = [];
+  await onboarding.onboard(fakeMember(['role-a'], sent, true));
+  assert.equal(alerts.length, 1);
+  assert.deepEqual({ ...store.deliveryCounts(1) }, { sent: 0, failed: 1 });
+  assert.equal(await onboarding.deliver(fakeMember(['role-a'], sent), store.groups()[0]), true);
+  assert.deepEqual({ ...store.deliveryCounts(1) }, { sent: 1, failed: 0 });
+});
+
+test('command definitions are valid', () => {
+  assert.deepEqual(
+    commandDefinitions.map((command) => command.toJSON().name),
+    ['group', 'meeting', 'documents'],
+  );
+});

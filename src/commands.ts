@@ -1,0 +1,273 @@
+import {
+  ChannelType,
+  MessageFlags,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+  type AutocompleteInteraction,
+  type ChatInputCommandInteraction,
+  type Guild,
+  type MessageCreateOptions,
+  type SlashCommandStringOption,
+} from 'discord.js';
+import type { Config } from './config.ts';
+import type { Content } from './content.ts';
+import type { Store } from './db.ts';
+import { UserError } from './errors.ts';
+import type { Onboarding } from './onboarding.ts';
+import { meetingMessage } from './scheduler.ts';
+import {
+  BOOTCAMP_DAYS,
+  dueReminder,
+  localStamp,
+  parseMeetingTime,
+  parseStartDate,
+} from './time.ts';
+
+type Dependencies = {
+  config: Config;
+  store: Store;
+  content: Content;
+  onboarding: Onboarding;
+  post: (channelId: string, message: MessageCreateOptions) => Promise<void>;
+};
+
+const MAX_REPLY_LENGTH = 2000;
+
+const groupOption = (option: SlashCommandStringOption) =>
+  option.setName('group').setDescription('Bootcamp group').setRequired(true).setAutocomplete(true);
+
+const dateOption = (option: SlashCommandStringOption) =>
+  option.setName('date').setDescription('Day 1, as YYYY-MM-DD').setRequired(true);
+
+export const commandDefinitions = [
+  new SlashCommandBuilder()
+    .setName('group')
+    .setDescription('Manage bootcamp groups')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand((command) =>
+      command
+        .setName('create')
+        .setDescription('Create a group with its own role, private channel and invite link')
+        .addStringOption((option) =>
+          option.setName('name').setDescription('Group name').setRequired(true).setMaxLength(80),
+        )
+        .addStringOption(dateOption),
+    )
+    .addSubcommand((command) =>
+      command.setName('list').setDescription('Show groups, progress and invite links'),
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('start-date')
+        .setDescription('Change the start date of a group that has not started')
+        .addStringOption(groupOption)
+        .addStringOption(dateOption),
+    ),
+  new SlashCommandBuilder()
+    .setName('meeting')
+    .setDescription('Manage group meetings')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand((command) =>
+      command
+        .setName('create')
+        .setDescription('Announce a meeting and schedule its reminders')
+        .addStringOption(groupOption)
+        .addStringOption((option) =>
+          option.setName('title').setDescription('Topic').setRequired(true).setMaxLength(200),
+        )
+        .addStringOption((option) =>
+          option.setName('time').setDescription('As YYYY-MM-DD HH:MM').setRequired(true),
+        )
+        .addStringOption((option) =>
+          option
+            .setName('where')
+            .setDescription('Meeting link or voice channel')
+            .setRequired(true)
+            .setMaxLength(500),
+        ),
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('cancel')
+        .setDescription('Cancel a meeting and tell the group')
+        .addIntegerOption((option) =>
+          option
+            .setName('meeting')
+            .setDescription('Upcoming meeting')
+            .setRequired(true)
+            .setAutocomplete(true),
+        ),
+    ),
+  new SlashCommandBuilder()
+    .setName('documents')
+    .setDescription('Manage starter documents')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand((command) =>
+      command
+        .setName('resend')
+        .setDescription('Send the welcome message and documents to a creator again')
+        .addUserOption((option) =>
+          option.setName('creator').setDescription('Creator').setRequired(true),
+        ),
+    ),
+];
+
+export const createCommands = ({ config, store, content, onboarding, post }: Dependencies) => {
+  const findGroup = (name: string) => {
+    const group = store.groupByName(name);
+    if (!group) throw new UserError(`There is no group called "${name}".`);
+    return group;
+  };
+
+  const createGroup = async (guild: Guild, name: string, date: string) => {
+    if (store.groupByName(name)) throw new UserError(`A group called "${name}" already exists.`);
+    const startDate = parseStartDate(date, Date.now(), config.timezone);
+    const role = await guild.roles.create({ name, permissions: [] });
+    try {
+      const channel = await guild.channels.create({
+        name,
+        type: ChannelType.GuildText,
+        permissionOverwrites: [
+          { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+          ...[role.id, config.staffRoleId, guild.client.user.id].map((id) => ({
+            id,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.SendMessages,
+              PermissionFlagsBits.EmbedLinks,
+              PermissionFlagsBits.ReadMessageHistory,
+            ],
+          })),
+        ],
+      });
+      try {
+        const invite = await guild.invites.create(channel, {
+          maxAge: 0,
+          maxUses: 0,
+          unique: true,
+          roles: [role],
+        });
+        store.addGroup({
+          name,
+          role_id: role.id,
+          channel_id: channel.id,
+          invite_url: invite.url,
+          start_date: startDate,
+        });
+        return { channel, invite, startDate };
+      } catch (error) {
+        await channel.delete();
+        throw error;
+      }
+    } catch (error) {
+      await role.delete();
+      throw error;
+    }
+  };
+
+  const handlers: Record<
+    string,
+    (interaction: ChatInputCommandInteraction, guild: Guild) => Promise<string>
+  > = {
+    'group create': async ({ options }, guild) => {
+      const name = options.getString('name', true).trim();
+      const { channel, invite, startDate } = await createGroup(
+        guild,
+        name,
+        options.getString('date', true),
+      );
+      const problems = content.problems();
+      const warning = problems.length
+        ? `\n\n**Fix before sharing the link:**\n${problems.map((problem) => `- ${problem}`).join('\n')}`
+        : '';
+      return `Created ${channel} for **${name}**. Day 1 is ${startDate} at ${config.dailyPostTime} (${config.timezone}).\nInvite link: ${invite.url}${warning}`;
+    },
+    'group list': async () =>
+      store
+        .groups()
+        .map((group) => {
+          const { sent, failed } = store.deliveryCounts(group.id);
+          return `**${group.name}** <#${group.channel_id}>: starts ${group.start_date}, day ${group.last_day_posted}/${BOOTCAMP_DAYS} posted, documents sent to ${sent}, failed for ${failed}\n${group.invite_url}`;
+        })
+        .join('\n\n') || 'No groups yet. Create one with `/group create`.',
+    'group start-date': async ({ options }) => {
+      const group = findGroup(options.getString('group', true));
+      if (group.last_day_posted > 0) throw new UserError(`**${group.name}** has already started.`);
+      const date = parseStartDate(options.getString('date', true), Date.now(), config.timezone);
+      store.setStartDate(group.id, date);
+      return `**${group.name}** now starts on ${date}.`;
+    },
+    'meeting create': async ({ options }) => {
+      const group = findGroup(options.getString('group', true));
+      const now = Date.now();
+      const startsAt = parseMeetingTime(options.getString('time', true), now, config.timezone);
+      const meeting = {
+        group_id: group.id,
+        title: options.getString('title', true),
+        location: options.getString('where', true),
+        starts_at: startsAt,
+        handled_offset:
+          dueReminder(startsAt, now, Number.MAX_SAFE_INTEGER) ?? Number.MAX_SAFE_INTEGER,
+      };
+      await post(group.channel_id, meetingMessage(group, meeting, 'New meeting'));
+      store.addMeeting(meeting);
+      return `Announced in <#${group.channel_id}>. Reminders go out 24 hours and 15 minutes before.`;
+    },
+    'meeting cancel': async ({ options }) => {
+      const id = options.getInteger('meeting', true);
+      const meeting = store.upcomingMeetings(Date.now()).find((item) => item.id === id);
+      const group = store.groups().find((item) => item.id === meeting?.group_id);
+      if (!meeting || !group) throw new UserError('That meeting is not upcoming.');
+      store.deleteMeeting(id);
+      await post(group.channel_id, meetingMessage(group, meeting, 'Cancelled'));
+      return `Cancelled **${meeting.title}** and told the group.`;
+    },
+    'documents resend': async ({ options }, guild) => {
+      const member = await guild.members.fetch(options.getUser('creator', true).id);
+      const groups = onboarding.groupsOf(member);
+      if (groups.length === 0) throw new UserError(`${member} is not in a bootcamp group.`);
+      const results = [];
+      for (const group of groups) {
+        const sent = await onboarding.deliver(member, group);
+        results.push(`**${group.name}**: ${sent ? 'sent' : 'failed, see the staff channel'}`);
+      }
+      return results.join('\n');
+    },
+  };
+
+  return {
+    run: async (interaction: ChatInputCommandInteraction) => {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const handler =
+        handlers[`${interaction.commandName} ${interaction.options.getSubcommand()}`];
+      try {
+        if (!interaction.inCachedGuild()) throw new UserError('Use this in the server.');
+        const reply = await handler(interaction, interaction.guild);
+        await interaction.editReply(reply.slice(0, MAX_REPLY_LENGTH));
+      } catch (error) {
+        if (!(error instanceof UserError)) console.error(error);
+        const reason = error instanceof Error ? error.message : String(error);
+        await interaction.editReply(`Not done: ${reason}`.slice(0, MAX_REPLY_LENGTH));
+      }
+    },
+    autocomplete: async (interaction: AutocompleteInteraction) => {
+      const focused = interaction.options.getFocused(true);
+      const groups = store.groups();
+      const choices =
+        focused.name === 'group'
+          ? groups.map(({ name }) => ({ name, value: name }))
+          : store.upcomingMeetings(Date.now()).map((meeting) => {
+              const group = groups.find(({ id }) => id === meeting.group_id);
+              const when = localStamp(meeting.starts_at, config.timezone);
+              return {
+                name: `${when} ${group?.name}: ${meeting.title}`.slice(0, 100),
+                value: meeting.id,
+              };
+            });
+      const query = String(focused.value).toLowerCase();
+      await interaction.respond(
+        choices.filter(({ name }) => name.toLowerCase().includes(query)).slice(0, 25),
+      );
+    },
+  };
+};
