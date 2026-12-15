@@ -47,7 +47,7 @@ export const commandDefinitions = [
     .addSubcommand((command) =>
       command
         .setName('create')
-        .setDescription('Create a group with its own role, private channel and invite link')
+        .setDescription('Create a group with its role, private text and voice channels, and invite link')
         .addStringOption((option) =>
           option.setName('name').setDescription('Group name').setRequired(true).setMaxLength(80),
         )
@@ -122,45 +122,50 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
   const createGroup = async (guild: Guild, name: string, date: string) => {
     if (store.groupByName(name)) throw new UserError(`A group called "${name}" already exists.`);
     const startDate = parseStartDate(date, Date.now(), config.timezone);
-    const role = await guild.roles.create({ name, permissions: [] });
+    const created: { delete: () => Promise<unknown> }[] = [];
     try {
+      const role = await guild.roles.create({ name, permissions: [] });
+      created.unshift(role);
+      const permissionOverwrites = [
+        { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+        ...[role.id, config.staffRoleId, guild.client.user.id].map((id) => ({
+          id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.EmbedLinks,
+            PermissionFlagsBits.ReadMessageHistory,
+          ],
+        })),
+      ];
       const channel = await guild.channels.create({
         name,
         type: ChannelType.GuildText,
-        permissionOverwrites: [
-          { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-          ...[role.id, config.staffRoleId, guild.client.user.id].map((id) => ({
-            id,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.EmbedLinks,
-              PermissionFlagsBits.ReadMessageHistory,
-            ],
-          })),
-        ],
+        permissionOverwrites,
       });
-      try {
-        const invite = await guild.invites.create(channel, {
-          maxAge: 0,
-          maxUses: 0,
-          unique: true,
-          roles: [role],
-        });
-        store.addGroup({
-          name,
-          role_id: role.id,
-          channel_id: channel.id,
-          invite_url: invite.url,
-          start_date: startDate,
-        });
-        return { channel, invite, startDate };
-      } catch (error) {
-        await channel.delete();
-        throw error;
-      }
+      created.unshift(channel);
+      const voiceChannel = await guild.channels.create({
+        name,
+        type: ChannelType.GuildVoice,
+        permissionOverwrites,
+      });
+      created.unshift(voiceChannel);
+      const invite = await guild.invites.create(channel, {
+        maxAge: 0,
+        maxUses: 0,
+        unique: true,
+        roles: [role],
+      });
+      store.addGroup({
+        name,
+        role_id: role.id,
+        channel_id: channel.id,
+        invite_url: invite.url,
+        start_date: startDate,
+      });
+      return { channel, voiceChannel, invite, startDate };
     } catch (error) {
-      await role.delete();
+      for (const item of created) await item.delete().catch(console.error);
       throw error;
     }
   };
@@ -171,7 +176,7 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
   > = {
     'group create': async ({ options }, guild) => {
       const name = options.getString('name', true).trim();
-      const { channel, invite, startDate } = await createGroup(
+      const { channel, voiceChannel, invite, startDate } = await createGroup(
         guild,
         name,
         options.getString('date', true),
@@ -180,7 +185,7 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
       const warning = problems.length
         ? `\n\n**Fix before sharing the link:**\n${problems.map((problem) => `- ${problem}`).join('\n')}`
         : '';
-      return `Created ${channel} for **${name}**. Day 1 is ${startDate} at ${config.dailyPostTime} (${config.timezone}).\nInvite link: ${invite.url}${warning}`;
+      return `Created ${channel} and the voice channel ${voiceChannel} for **${name}**. Day 1 is ${startDate} at ${config.dailyPostTime} (${config.timezone}).\nInvite link: ${invite.url}${warning}`;
     },
     'group list': async () =>
       store

@@ -1,6 +1,6 @@
 # Bootcamp bot
 
-Runs 21-day bootcamp groups in one Discord server. Each group has a role, a private channel and an invite link.
+Runs 21-day bootcamp groups in one Discord server. Each group has a role, private text and voice channels, and an invite link.
 
 ## 1. Create the bot in Discord
 
@@ -55,7 +55,7 @@ They are visible to members with **Manage Server**.
 
 | Command | Use |
 | --- | --- |
-| `/group create` | Create a group and get its invite link |
+| `/group create` | Create a group with text and voice channels, and get its invite link |
 | `/group list` | Show progress, deliveries and invite links |
 | `/group start-date` | Move the start date before day 1 |
 | `/meeting create` | Announce a meeting, with reminders 24 hours and 15 minutes before |

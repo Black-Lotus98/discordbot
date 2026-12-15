@@ -3,10 +3,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { GuildMember, MessageCreateOptions } from 'discord.js';
-import { commandDefinitions } from '../src/commands.ts';
+import {
+  ChannelType,
+  type ChatInputCommandInteraction,
+  type GuildMember,
+  type MessageCreateOptions,
+} from 'discord.js';
+import { commandDefinitions, createCommands } from '../src/commands.ts';
 import { openContent } from '../src/content.ts';
 import { openStore } from '../src/db.ts';
+import { UserError } from '../src/errors.ts';
 import { createOnboarding } from '../src/onboarding.ts';
 import { createScheduler } from '../src/scheduler.ts';
 import { dueDay, dueReminder, parseMeetingTime, parseStartDate } from '../src/time.ts';
@@ -140,4 +146,71 @@ test('command definitions are valid', () => {
     commandDefinitions.map((command) => command.toJSON().name),
     ['group', 'meeting', 'documents'],
   );
+});
+
+const runGroupCreate = async (inviteFails: boolean) => {
+  const { store, content, onboarding } = setup();
+  const channels: { type: ChannelType; permissionOverwrites: unknown }[] = [];
+  const deleted: string[] = [];
+  let reply = '';
+  const item = (id: string) => ({
+    id,
+    toString: () => `<#${id}>`,
+    delete: async () => void deleted.push(id),
+  });
+  const guild = {
+    client: { user: { id: 'bot' } },
+    roles: { everyone: { id: 'everyone' }, create: async () => item('role') },
+    channels: {
+      create: async (options: (typeof channels)[number]) => {
+        channels.push(options);
+        return item(options.type === ChannelType.GuildVoice ? 'voice' : 'text');
+      },
+    },
+    invites: {
+      create: async () => {
+        if (inviteFails) throw new UserError('no invite');
+        return { url: 'https://discord.gg/b' };
+      },
+    },
+  };
+  const config = {
+    token: '',
+    guildId: 'guild',
+    staffChannelId: 'alerts',
+    staffRoleId: 'staff',
+    timezone: 'Asia/Amman',
+    dailyPostTime: '10:00',
+  };
+  await createCommands({ config, store, content, onboarding, post: async () => {} }).run({
+    commandName: 'group',
+    guild,
+    inCachedGuild: () => true,
+    deferReply: async () => {},
+    editReply: async (text: string) => void (reply = text),
+    options: {
+      getSubcommand: () => 'create',
+      getString: (option: string) => (option === 'name' ? 'Beta' : '2099-01-10'),
+    },
+  } as unknown as ChatInputCommandInteraction);
+  return { store, channels, deleted, reply };
+};
+
+test('creating a group makes private text and voice channels', async () => {
+  const { store, channels, deleted, reply } = await runGroupCreate(false);
+  assert.deepEqual(
+    channels.map(({ type }) => type),
+    [ChannelType.GuildText, ChannelType.GuildVoice],
+  );
+  assert.deepEqual(channels[0].permissionOverwrites, channels[1].permissionOverwrites);
+  assert.equal(store.groupByName('Beta')?.channel_id, 'text');
+  assert.match(reply, /<#text>.*<#voice>/);
+  assert.deepEqual(deleted, []);
+});
+
+test('a failed group creation removes everything it made', async () => {
+  const { store, deleted, reply } = await runGroupCreate(true);
+  assert.deepEqual(deleted, ['voice', 'text', 'role']);
+  assert.equal(store.groupByName('Beta'), undefined);
+  assert.match(reply, /Not done/);
 });
