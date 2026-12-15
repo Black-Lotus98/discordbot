@@ -1,0 +1,93 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bootcamp Bot: Staff Guide</title><style>
+@page{size:A4;margin:18mm 18mm 20mm;@bottom-right{content:counter(page) " / " counter(pages);font:9pt Helvetica,Arial;color:#667}}
+body{font:10.5pt/1.5 Helvetica,Arial,sans-serif;color:#1d2130;margin:0}
+h1{font-size:25pt;line-height:1.15;margin:0 0 4pt}
+.sub{color:#596075;margin:0 0 16pt}
+h2{font-size:15pt;margin:20pt 0 6pt;break-after:avoid;color:#3540b5}
+p{margin:0 0 7pt}ol,ul{margin:0 0 8pt;padding-left:17pt}li{margin:0 0 4pt}
+table{border-collapse:collapse;width:100%;margin:6pt 0 10pt}
+th{text-align:left;border-bottom:1.4pt solid #3540b5;padding:5pt 8pt 5pt 0}
+td{border-bottom:.6pt solid #d5d8e3;padding:6pt 8pt 6pt 0;vertical-align:top}
+tr,li,pre{break-inside:avoid}
+code{font:9.5pt Menlo,monospace;background:#eef0f8;padding:1pt 3pt;border-radius:2pt;white-space:nowrap}
+pre{font:9.5pt/1.5 Menlo,monospace;background:#eef0f8;padding:8pt 10pt;margin:4pt 0 9pt;border-radius:3pt}
+.keep{break-inside:avoid}
+</style></head><body>
+<h1>Bootcamp Bot: Staff Guide</h1>
+<p class="sub">How to run 21-day bootcamp groups on Discord. December 2026.</p>
+<p>The bot welcomes new creators, sends them the 21-day plan, and posts reminders. Your job is to create the groups, share the links and schedule the meetings.</p>
+
+<h2>What creators get</h2>
+<table><tr><th>When</th><th>What the bot sends</th><th>Where</th></tr>
+<tr><td>They join a group</td><td>Welcome message and all starter documents</td><td>Private message (DM)</td></tr>
+<tr><td>Every day at 10:00 AM Amman time, days 1 to 21</td><td>Short reminder to do that day's task</td><td>Group channel</td></tr>
+<tr><td>You create or cancel a meeting</td><td>Announcement</td><td>Group channel</td></tr>
+<tr><td>24 hours and 15 minutes before a meeting</td><td>Reminder</td><td>Group channel</td></tr></table>
+
+<div class="keep"><h2>Start a new group</h2>
+<ol><li>In any channel of the server, type <code>/group create</code>.</li>
+<li>Fill in <b>name</b>, for example <code>January Group</code>.</li>
+<li>Fill in <b>date</b>, the first day of the bootcamp, as year-month-day: <code>2027-01-10</code>.</li>
+<li>Read the bot's reply. If it lists anything under "Fix before sharing the link", fix that first.</li>
+<li>Copy the invite link and send it only to that group's creators.</li></ol>
+<p>The bot creates the group's role, a private text channel and a private voice channel for you. Each group has its own link, which puts people in the right group.</p></div>
+
+<div class="keep"><h2>Add creators</h2>
+<ul><li><b>New to the server:</b> send them the group's invite link.</li>
+<li><b>Already in the server:</b> give them the group's role. The bot then sends the documents.</li>
+<li><b>Joining late:</b> they get the documents right away and continue from the group's current day.</li>
+<li><b>Didn't get the documents:</b> use <code>/documents resend</code> and choose the creator.</li></ul></div>
+
+<div class="keep"><h2>Schedule a meeting</h2>
+<ol><li>Type <code>/meeting create</code> and choose the <b>group</b>.</li>
+<li>Fill in the <b>title</b>.</li>
+<li>Fill in the <b>time</b> in Amman time, using the 24-hour clock: <code>2027-01-15 18:30</code>.</li>
+<li>In <b>where</b>, paste the meeting link or name the voice channel.</li></ol>
+<p>The bot announces it immediately and sends the reminders itself. Discord shows each creator the time in their own time zone. To call it off, use <code>/meeting cancel</code>; the group is told automatically.</p></div>
+
+<div class="keep"><h2>All commands</h2>
+<table><tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>/group create</code></td><td>Creates a group with text and voice channels, and its invite link</td></tr>
+<tr><td><code>/group list</code></td><td>Shows every group, its progress, documents sent and invite link</td></tr>
+<tr><td><code>/group start-date</code></td><td>Changes the first day, until the Day 1 reminder has been posted</td></tr>
+<tr><td><code>/group delete</code></td><td>Permanently deletes a group with its channels, messages and role. Type the group's name again to confirm. Creators stay in the server.</td></tr>
+<tr><td><code>/meeting create</code></td><td>Announces a meeting and schedules its reminders</td></tr>
+<tr><td><code>/meeting cancel</code></td><td>Cancels a meeting and tells the group</td></tr>
+<tr><td><code>/documents resend</code></td><td>Sends a creator the welcome message and documents again</td></tr></table></div>
+
+<div class="keep"><h2>Who can do what</h2>
+<table><tr><th>Person</th><th>Access</th></tr>
+<tr><td>Creator</td><td>Sees only their own group's text and voice channels. Can't use the commands.</td></tr>
+<tr><td>Staff role</td><td>Sees every group's channels. Can't use the commands unless you allow it.</td></tr>
+<tr><td>Manage Server permission</td><td>Can use all the bot's commands.</td></tr></table>
+<p><b>To let trainers use the commands,</b> without giving them Manage Server:</p>
+<ol><li>Open <b>Server Settings &gt; Integrations</b> and choose the bot.</li>
+<li>Choose a command, for example <code>/meeting</code>.</li>
+<li>Add the <b>Staff</b> role, allow it, and save.</li></ol>
+<p>Allowing <code>/group</code> includes <code>/group delete</code>. For most trainers, <code>/meeting</code> and <code>/documents</code> are enough.</p></div>
+
+<div class="keep"><h2>Change the messages or documents</h2>
+<p>These are in the bot's <code>content</code> folder. Changes apply to the next message, with no restart.</p>
+<table><tr><th>What</th><th>Where</th></tr>
+<tr><td>Starter documents</td><td><code>content/documents</code>. Creators get every file in this folder, up to 10 MB each. Never put staff-only files here.</td></tr>
+<tr><td>Welcome message</td><td><code>content/welcome.md</code></td></tr>
+<tr><td>Daily reminder</td><td><code>content/daily-reminder.md</code></td></tr></table>
+<p>Keep the words in curly brackets, such as <code>{name}</code> and <code>{day}</code>. The bot replaces them with the real details.</p></div>
+
+<div class="keep"><h2>Start, stop and update the bot</h2>
+<p>The bot works only while its window is open and the PC is awake. Open Command Prompt in the bot folder to run these.</p>
+<p><b>Start:</b></p><pre>npm start</pre>
+<p><b>Stop:</b> press <code>Ctrl + C</code> in the bot's window.</p>
+<p><b>Update:</b> stop the bot, then run these one at a time:</p><pre>git pull
+npm install
+npm start</pre>
+<p>Run only one copy of the bot at a time, or messages can be sent twice. Never share the <code>.env</code> file: it holds the token that controls the bot.</p></div>
+
+<div class="keep"><h2>Fix common problems</h2>
+<table><tr><th style="width:38%">Problem</th><th>What to do</th></tr>
+<tr><td>A creator didn't get the DM</td><td>Check the staff alerts channel for the reason. If their DMs are closed, ask them to allow direct messages in the server's privacy settings, then use <code>/documents resend</code>.</td></tr>
+<tr><td>The bot looks offline or commands don't respond</td><td>Check that the PC is awake and connected, then start the bot again.</td></tr>
+<tr><td>The PC was off for a while</td><td>Start the bot. It sends any missed documents and continues from the current day. Missed daily reminders aren't posted later.</td></tr>
+<tr><td>"documents/ has no files"</td><td>Add the 21-day plan to <code>content/documents</code>, then use <code>/documents resend</code> for anyone who missed it.</td></tr>
+<tr><td>You can't see the commands</td><td>Ask the server owner to allow them for your role. See "Who can do what".</td></tr></table></div>
+</body></html>
