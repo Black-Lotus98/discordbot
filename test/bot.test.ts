@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   ChannelType,
+  DiscordAPIError,
   type ChatInputCommandInteraction,
   type GuildMember,
   type MessageCreateOptions,
@@ -31,6 +33,7 @@ const setup = () => {
     name: 'Alpha',
     role_id: 'role-a',
     channel_id: 'channel-a',
+    voice_channel_id: 'voice-a',
     invite_url: 'https://discord.gg/a',
     start_date: '2027-01-10',
   });
@@ -148,6 +151,15 @@ test('command definitions are valid', () => {
   );
 });
 
+const config = {
+  token: '',
+  guildId: 'guild',
+  staffChannelId: 'alerts',
+  staffRoleId: 'staff',
+  timezone: 'Asia/Amman',
+  dailyPostTime: '10:00',
+};
+
 const runGroupCreate = async (inviteFails: boolean) => {
   const { store, content, onboarding } = setup();
   const channels: { type: ChannelType; permissionOverwrites: unknown }[] = [];
@@ -174,14 +186,6 @@ const runGroupCreate = async (inviteFails: boolean) => {
       },
     },
   };
-  const config = {
-    token: '',
-    guildId: 'guild',
-    staffChannelId: 'alerts',
-    staffRoleId: 'staff',
-    timezone: 'Asia/Amman',
-    dailyPostTime: '10:00',
-  };
   await createCommands({ config, store, content, onboarding, post: async () => {} }).run({
     commandName: 'group',
     guild,
@@ -204,6 +208,7 @@ test('creating a group makes private text and voice channels', async () => {
   );
   assert.deepEqual(channels[0].permissionOverwrites, channels[1].permissionOverwrites);
   assert.equal(store.groupByName('Beta')?.channel_id, 'text');
+  assert.equal(store.groupByName('Beta')?.voice_channel_id, 'voice');
   assert.match(reply, /<#text>.*<#voice>/);
   assert.deepEqual(deleted, []);
 });
@@ -213,4 +218,83 @@ test('a failed group creation removes everything it made', async () => {
   assert.deepEqual(deleted, ['voice', 'text', 'role']);
   assert.equal(store.groupByName('Beta'), undefined);
   assert.match(reply, /Not done/);
+});
+
+const runGroupDelete = async ({ confirm = 'Alpha', channelId = 'general', errorCode = 0 }) => {
+  const { store, content, onboarding } = setup();
+  store.claimDelivery(1, 'user-1');
+  store.addMeeting({
+    group_id: 1,
+    title: 'Call',
+    location: 'Voice',
+    starts_at: at('2099-01-10T10:00Z'),
+    handled_offset: 0,
+  });
+  const deleted: string[] = [];
+  let reply = '';
+  const remove = async (id: string) => {
+    if (errorCode && id === 'voice-a') {
+      throw new DiscordAPIError({ code: errorCode, message: 'failed' }, errorCode, 400, 'DELETE', '', {
+        body: undefined,
+        files: undefined,
+      });
+    }
+    deleted.push(id);
+  };
+  await createCommands({ config, store, content, onboarding, post: async () => {} }).run({
+    commandName: 'group',
+    channelId,
+    guild: { channels: { delete: remove }, roles: { delete: remove } },
+    inCachedGuild: () => true,
+    deferReply: async () => {},
+    editReply: async (text: string) => void (reply = text),
+    options: {
+      getSubcommand: () => 'delete',
+      getString: (option: string) => (option === 'group' ? 'Alpha' : confirm),
+    },
+  } as unknown as ChatInputCommandInteraction);
+  return { store, deleted, reply };
+};
+
+test('deleting a group removes its channels, role and records', async () => {
+  const { store, deleted, reply } = await runGroupDelete({});
+  assert.deepEqual(deleted, ['voice-a', 'channel-a', 'role-a']);
+  assert.equal(store.groups().length, 0);
+  assert.equal(store.upcomingMeetings(0).length, 0);
+  assert.equal(store.claimDelivery(1, 'user-1'), true);
+  assert.match(reply, /^Deleted/);
+});
+
+test('a group is not deleted without confirmation or from its own channel', async () => {
+  for (const options of [{ confirm: 'alpha' }, { channelId: 'channel-a' }]) {
+    const { store, deleted, reply } = await runGroupDelete(options);
+    assert.deepEqual(deleted, []);
+    assert.equal(store.groups().length, 1);
+    assert.match(reply, /Nothing was deleted/);
+  }
+});
+
+test('group deletion skips missing channels but stops on other errors', async () => {
+  const missing = await runGroupDelete({ errorCode: 10003 });
+  assert.deepEqual(missing.deleted, ['channel-a', 'role-a']);
+  assert.equal(missing.store.groups().length, 0);
+  const forbidden = await runGroupDelete({ errorCode: 50013 });
+  assert.deepEqual(forbidden.deleted, []);
+  assert.equal(forbidden.store.groups().length, 1);
+});
+
+test('a database from before voice channels were recorded still opens', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'bootcamp-')), 'old.db');
+  const old = new DatabaseSync(path);
+  old.exec(`
+    CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      role_id TEXT NOT NULL, channel_id TEXT NOT NULL, invite_url TEXT NOT NULL,
+      start_date TEXT NOT NULL, last_day_posted INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO groups VALUES (1, 'Old', 'r', 'c', 'u', '2027-01-10', 4);
+  `);
+  old.close();
+  openStore(path).close();
+  const [group] = openStore(path).groups();
+  assert.equal(group.voice_channel_id, null);
+  assert.equal(group.last_day_posted, 4);
 });

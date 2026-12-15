@@ -1,7 +1,9 @@
 import {
   ChannelType,
+  DiscordAPIError,
   MessageFlags,
   PermissionFlagsBits,
+  RESTJSONErrorCodes,
   SlashCommandBuilder,
   type AutocompleteInteraction,
   type ChatInputCommandInteraction,
@@ -33,6 +35,14 @@ type Dependencies = {
 
 const MAX_REPLY_LENGTH = 2000;
 
+const ignoreMissing = (error: unknown) => {
+  const missing =
+    error instanceof DiscordAPIError &&
+    (error.code === RESTJSONErrorCodes.UnknownChannel ||
+      error.code === RESTJSONErrorCodes.UnknownRole);
+  if (!missing) throw error;
+};
+
 const groupOption = (option: SlashCommandStringOption) =>
   option.setName('group').setDescription('Bootcamp group').setRequired(true).setAutocomplete(true);
 
@@ -62,6 +72,18 @@ export const commandDefinitions = [
         .setDescription('Change the start date of a group that has not started')
         .addStringOption(groupOption)
         .addStringOption(dateOption),
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('delete')
+        .setDescription('Permanently delete a group, its channels, messages and role')
+        .addStringOption(groupOption)
+        .addStringOption((option) =>
+          option
+            .setName('confirm')
+            .setDescription('Type the group name again to confirm')
+            .setRequired(true),
+        ),
     ),
   new SlashCommandBuilder()
     .setName('meeting')
@@ -160,6 +182,7 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
         name,
         role_id: role.id,
         channel_id: channel.id,
+        voice_channel_id: voiceChannel.id,
         invite_url: invite.url,
         start_date: startDate,
       });
@@ -201,6 +224,23 @@ export const createCommands = ({ config, store, content, onboarding, post }: Dep
       const date = parseStartDate(options.getString('date', true), Date.now(), config.timezone);
       store.setStartDate(group.id, date);
       return `**${group.name}** now starts on ${date}.`;
+    },
+    'group delete': async ({ options, channelId }, guild) => {
+      const group = findGroup(options.getString('group', true));
+      if (options.getString('confirm', true).trim() !== group.name) {
+        throw new UserError(`To confirm, type **${group.name}** exactly. Nothing was deleted.`);
+      }
+      const channelIds = [group.voice_channel_id, group.channel_id].filter((id) => id !== null);
+      if (channelIds.includes(channelId)) {
+        throw new UserError('Run this from a channel outside the group. Nothing was deleted.');
+      }
+      for (const id of channelIds) await guild.channels.delete(id).catch(ignoreMissing);
+      await guild.roles.delete(group.role_id).catch(ignoreMissing);
+      store.deleteGroup(group.id);
+      const voiceNote = group.voice_channel_id
+        ? ''
+        : ' If it had a voice channel, delete that by hand.';
+      return `Deleted **${group.name}**. Its creators are still in the server.${voiceNote}`;
     },
     'meeting create': async ({ options }) => {
       const group = findGroup(options.getString('group', true));

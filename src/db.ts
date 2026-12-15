@@ -7,6 +7,7 @@ export type Group = {
   name: string;
   role_id: string;
   channel_id: string;
+  voice_channel_id: string | null;
   invite_url: string;
   start_date: string;
   last_day_posted: number;
@@ -32,6 +33,7 @@ export const openStore = (path: string) => {
       name TEXT NOT NULL UNIQUE COLLATE NOCASE,
       role_id TEXT NOT NULL,
       channel_id TEXT NOT NULL,
+      voice_channel_id TEXT,
       invite_url TEXT NOT NULL,
       start_date TEXT NOT NULL,
       last_day_posted INTEGER NOT NULL DEFAULT 0
@@ -51,6 +53,10 @@ export const openStore = (path: string) => {
       PRIMARY KEY (group_id, user_id)
     );
   `);
+  const groupColumns = db.prepare('PRAGMA table_info(groups)').all();
+  if (!groupColumns.some(({ name }) => name === 'voice_channel_id')) {
+    db.exec('ALTER TABLE groups ADD COLUMN voice_channel_id TEXT');
+  }
 
   return {
     groups: () => db.prepare('SELECT * FROM groups ORDER BY start_date, name').all() as Group[],
@@ -58,8 +64,27 @@ export const openStore = (path: string) => {
       db.prepare('SELECT * FROM groups WHERE name = ?').get(name) as Group | undefined,
     addGroup: (group: Omit<Group, 'id' | 'last_day_posted'>) => {
       db.prepare(
-        'INSERT INTO groups (name, role_id, channel_id, invite_url, start_date) VALUES (?, ?, ?, ?, ?)',
-      ).run(group.name, group.role_id, group.channel_id, group.invite_url, group.start_date);
+        'INSERT INTO groups (name, role_id, channel_id, voice_channel_id, invite_url, start_date) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run(
+        group.name,
+        group.role_id,
+        group.channel_id,
+        group.voice_channel_id,
+        group.invite_url,
+        group.start_date,
+      );
+    },
+    deleteGroup: (id: number) => {
+      db.exec('BEGIN');
+      try {
+        db.prepare('DELETE FROM meetings WHERE group_id = ?').run(id);
+        db.prepare('DELETE FROM deliveries WHERE group_id = ?').run(id);
+        db.prepare('DELETE FROM groups WHERE id = ?').run(id);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     },
     setStartDate: (id: number, date: string) => {
       db.prepare('UPDATE groups SET start_date = ? WHERE id = ?').run(date, id);

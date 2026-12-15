@@ -58,6 +58,7 @@ They are visible to members with **Manage Server**.
 | `/group create` | Create a group with text and voice channels, and get its invite link |
 | `/group list` | Show progress, deliveries and invite links |
 | `/group start-date` | Move the start date before day 1 |
+| `/group delete` | Permanently delete a group with its channels, messages and role |
 | `/meeting create` | Announce a meeting, with reminders 24 hours and 15 minutes before |
 | `/meeting cancel` | Cancel a meeting and tell the group |
 | `/documents resend` | Send the documents again |
