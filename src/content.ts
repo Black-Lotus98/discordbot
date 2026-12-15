@@ -3,6 +3,11 @@ import { join } from 'node:path';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 1700;
+const RTL_MARK = '\u200F';
+const RTL_ISOLATE = '\u2067';
+const ISOLATE = '\u2068';
+const END_ISOLATE = '\u2069';
+const MARKDOWN_PREFIX_AND_TEXT = /^(\s*(?:(?:#{1,3}|-#|>{1,3}|[-*]|\d+\.)\s+)*)(.*)$/;
 
 export const openContent = (root: string) => {
   const read = (file: string) => {
@@ -32,7 +37,23 @@ export const openContent = (root: string) => {
       .map((file) => `${file} is over Discord's 10 MB limit`);
   };
   const fill = (file: string, values: Record<string, string>) =>
-    read(file).replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
+    read(file)
+      .split(/\r?\n/)
+      .map((line) => {
+        const arabic = /\p{Script=Arabic}/u.test(line);
+        const filled = line.replace(/\{(\w+)\}/g, (match, key) => {
+          const value = values[key];
+          if (value === undefined) return match;
+          return arabic ? `${ISOLATE}${value}${END_ISOLATE}` : value;
+        });
+        return arabic
+          ? filled.replace(
+              MARKDOWN_PREFIX_AND_TEXT,
+              `$1${RTL_MARK}${RTL_ISOLATE}$2${END_ISOLATE}`,
+            )
+          : filled;
+      })
+      .join('\n');
   const reminderProblem = () => textProblem('daily-reminder.md');
   const onboardingProblems = () =>
     [textProblem('welcome.md'), ...documentProblems()].filter((problem) => problem !== undefined);

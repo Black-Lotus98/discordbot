@@ -126,6 +126,15 @@ test('a failed DM alerts staff and can be resent', async () => {
   assert.deepEqual({ ...store.deliveryCounts(1) }, { sent: 1, failed: 0 });
 });
 
+test('only Arabic lines get right-to-left markers, after any Markdown prefix', () => {
+  const { root, content } = setup();
+  writeFileSync(join(root, 'welcome.md'), 'Hi {name}\r\n\r\n# مرحباً {name}\n- **القناة:** {channel}');
+  assert.equal(
+    content.welcome({ name: 'Sam', channel: '<#1>' }),
+    'Hi Sam\n\n# \u200F\u2067مرحباً \u2068Sam\u2069\u2069\n- \u200F\u2067**القناة:** \u2068<#1>\u2069\u2069',
+  );
+});
+
 test('command definitions are valid', () => {
   assert.deepEqual(
     commandDefinitions.map((command) => command.toJSON().name),
